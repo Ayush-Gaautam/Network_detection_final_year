@@ -515,12 +515,24 @@ The project is best built in phases, starting from a simple dataset-based anomal
 
 ## 24. Quick Start
 
+Install the Python dependencies and start the API from the repository root:
+
 ```bash
-pip install -r requirements.txt
-python src/capture/packet_capture.py
-python src/detection/threat_detector.py
-streamlit run src/dashboard/app.py
+python -m pip install -r requirements.txt
+python -m uvicorn api.main:app --reload
 ```
+
+In another terminal, start the dashboard:
+
+```bash
+cd dashboard
+npm ci
+npm run dev
+```
+
+Open the dashboard URL printed by Vite (usually `http://localhost:5173`). The API documentation is at `http://127.0.0.1:8000/docs`.
+
+To capture live packets, open **Live Monitoring**, select a local network interface, and click **Start capture**. Capture is opt-in and stores packet metadata only. On Windows, Npcap and an Administrator terminal may be required. Only capture networks you own or are authorized to monitor. Live capture charts visualize observed traffic; the model classifications shown elsewhere are from the saved PCAP dataset.
 
 ## 25. Contribution Note
 

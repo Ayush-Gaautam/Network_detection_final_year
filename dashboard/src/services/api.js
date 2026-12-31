@@ -2,15 +2,22 @@ const API_URL =
   import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 
 
-const request = async (endpoint) => {
-  const response = await fetch(`${API_URL}${endpoint}`)
+const request = async (endpoint, options) => {
+  const response = await fetch(`${API_URL}${endpoint}`, options)
 
   if (!response.ok) {
-    throw new Error(`API error: ${response.status}`)
+    const error = await response.json()
+    throw new Error(error.detail || `API error: ${response.status}`)
   }
 
   return response.json()
 }
+
+const post = (endpoint, body) => request(endpoint, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: body ? JSON.stringify(body) : undefined,
+})
 
 
 /* ================================
@@ -79,3 +86,12 @@ export const getNetworkTopology = () => {
 export const getAttackTypes = () => request('/attack-types')
 
 export const getHealth = () => request('/health')
+
+export const getCaptureInterfaces = () => request('/capture/interfaces')
+
+export const getCaptureStatus = () => request('/capture/status')
+
+export const startCapture = (interfaceId) =>
+  post('/capture/start', { interface: interfaceId })
+
+export const stopCapture = () => post('/capture/stop')

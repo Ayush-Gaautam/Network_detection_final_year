@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Activity, AlertOctagon, BarChart3, Bell, ChevronRight, Cpu, Database,
-  FileWarning, Gauge, LayoutDashboard, Menu, Network, Search, Settings,
-  ShieldCheck, SlidersHorizontal, Table2, X, Zap,
+  CircleAlert, FileWarning, Gauge, Info, LayoutDashboard, Menu, Network,
+  Play, Search, Settings, ShieldCheck, SlidersHorizontal, Square, Table2, X, Zap,
 } from 'lucide-react'
 
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line,
-  LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart,
+  Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 
 import {
+  getCaptureInterfaces,
+  getCaptureStatus,
   getAnalytics,
   getAttackTypes,
   getAnomalies,
@@ -18,6 +20,8 @@ import {
   getHealth,
   getPackets,
   getTraffic,
+  startCapture,
+  stopCapture,
 } from './services/api'
 
 import NetworkTopology from './components/NetworkTopology'
@@ -42,6 +46,13 @@ const navItems = [
 
 const formatNumber = (value) =>
   new Intl.NumberFormat('en-US').format(Number(value) || 0)
+
+const formatBytes = (value) => {
+  const bytes = Number(value) || 0
+  if (bytes < 1024) return `${formatNumber(bytes)} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 const percentage = (part, total) => {
   if (!total) return '0.00'
@@ -155,6 +166,7 @@ function App() {
         <Header
           title={pageTitle}
           onMenu={() => setMobileNav(true)}
+          apiReady={health?.status === 'healthy'}
         />
 
         <div className="page-content">
@@ -314,7 +326,7 @@ function Sidebar({ route, mobileNav, health, onClose }) {
 // HEADER
 // ============================================================
 
-function Header({ title, onMenu }) {
+function Header({ title, onMenu, apiReady }) {
   return (
     <header className="top-header">
 
@@ -340,8 +352,8 @@ function Header({ title, onMenu }) {
       <div className="header-actions">
 
         <div className="system-live">
-          <span className="live-dot" />
-          PERIMETER LIVE
+          <span className={apiReady ? 'live-dot' : 'legend-dot amber'} />
+          {apiReady ? 'API CONNECTED' : 'API OFFLINE'}
         </div>
 
         <button className="icon-button notification">
@@ -1388,17 +1400,19 @@ function Monitoring({
           </h2>
 
           <p>
-            Streaming network telemetry from the detection backend.
+            Capture packet metadata from a local network adapter. Capture stays off until you start it.
           </p>
 
         </div>
 
         <div className="monitoring-active">
-          <span className="live-dot" />
-          Monitoring active
+          <span className={health?.status === 'healthy' ? 'live-dot' : 'legend-dot amber'} />
+          {health?.status === 'healthy' ? 'API connected' : 'API unavailable'}
         </div>
 
       </div>
+
+      <LiveCapturePanel />
 
 
       <div className="metric-strip">
@@ -1411,7 +1425,7 @@ function Monitoring({
           </strong>
 
           <small>
-            Backend PCAP telemetry
+            Recorded PCAP dataset
           </small>
         </div>
 
@@ -1424,7 +1438,7 @@ function Monitoring({
           </strong>
 
           <small>
-            From PCAP
+            Recorded dataset results
           </small>
         </div>
 
@@ -1437,7 +1451,7 @@ function Monitoring({
           </strong>
 
           <small>
-            API response
+            Saved flow records
           </small>
         </div>
 
@@ -1462,8 +1476,8 @@ function Monitoring({
       <section className="panel topology-panel monitoring-topology">
 
         <SectionHeader
-          eyebrow="NETWORK HERO SCENE // SENSORS"
-          title="Live network map"
+          eyebrow="VISUAL OVERVIEW"
+          title="Network topology preview"
           action={
             <span className="chart-live">
               <span className="live-dot" />
@@ -1471,6 +1485,10 @@ function Monitoring({
             </span>
           }
         />
+
+        <p className="topology-caption">
+          Illustrative view; device links are not derived from the live packet capture.
+        </p>
 
         <NetworkTopology />
 
@@ -1514,6 +1532,300 @@ function Monitoring({
       </section>
 
     </>
+  )
+}
+
+
+// ============================================================
+// LIVE PACKET CAPTURE
+// ============================================================
+
+const protocolColors = ['#818cf8', '#06b6d4', '#f59e0b', '#ef4444', '#a855f7', '#10b981']
+
+function LiveCapturePanel() {
+  const [capture, setCapture] = useState(null)
+  const [interfaces, setInterfaces] = useState([])
+  const [selectedInterface, setSelectedInterface] = useState('')
+  const [interfaceError, setInterfaceError] = useState('')
+  const [statusError, setStatusError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+
+    const refreshStatus = async () => {
+      try {
+        const status = await getCaptureStatus()
+        if (mounted) {
+          setCapture(status)
+          setStatusError('')
+        }
+      } catch (error) {
+        if (mounted) setStatusError(error.message)
+      }
+    }
+
+    const loadInterfaces = async () => {
+      try {
+        const result = await getCaptureInterfaces()
+        if (!mounted) return
+        setInterfaces(result.interfaces)
+        setSelectedInterface((current) =>
+          current || result.interfaces.find((item) => item.default)?.id || result.interfaces[0]?.id || ''
+        )
+        setInterfaceError('')
+      } catch (error) {
+        if (mounted) setInterfaceError(error.message)
+      }
+    }
+
+    refreshStatus()
+    loadInterfaces()
+    const timer = setInterval(refreshStatus, 1000)
+
+    return () => {
+      mounted = false
+      clearInterval(timer)
+    }
+  }, [])
+
+  const runCaptureAction = async (action) => {
+    setBusy(true)
+    setActionError('')
+    try {
+      setCapture(await action())
+    } catch (error) {
+      setActionError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const running = capture?.running === true
+  const traffic = capture?.traffic || []
+  const protocols = capture?.protocols || []
+  const topSources = capture?.top_sources || []
+  const recentPackets = capture?.packets || []
+  const totalPackets = Number(capture?.packets_seen) || 0
+  const totalBytes = Number(capture?.bytes_seen) || 0
+
+  return (
+    <>
+      <section className="panel live-capture-panel">
+        <SectionHeader
+          eyebrow="LOCAL SENSOR // OPT-IN CAPTURE"
+          title="Live packet capture"
+          action={
+            <span className={`capture-state ${running ? 'capture-running' : ''}`}>
+              <span className={running ? 'live-dot' : 'legend-dot amber'} />
+              {running ? 'CAPTURING' : 'STOPPED'}
+            </span>
+          }
+        />
+
+        <p className="capture-intro">
+          Choose this computer's network adapter. Only packet headers and sizes are kept; packet contents are not saved.
+          Capture only networks you own or are authorized to monitor.
+        </p>
+
+        <div className="live-capture-controls">
+          <label htmlFor="capture-interface">Network interface</label>
+          <select
+            id="capture-interface"
+            value={selectedInterface}
+            onChange={(event) => setSelectedInterface(event.target.value)}
+            disabled={running || busy || interfaces.length === 0}
+          >
+            {interfaces.length === 0 && <option value="">No interfaces available</option>}
+            {interfaces.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} — {item.description}{item.default ? ' (recommended)' : ''}
+              </option>
+            ))}
+          </select>
+
+          <button
+            className="capture-button capture-start"
+            onClick={() => runCaptureAction(() => startCapture(selectedInterface))}
+            disabled={running || busy || !selectedInterface}
+          >
+            <Play size={14} />
+            Start capture
+          </button>
+          <button
+            className="capture-button capture-stop"
+            onClick={() => runCaptureAction(stopCapture)}
+            disabled={!running || busy}
+          >
+            <Square size={13} />
+            Stop
+          </button>
+        </div>
+
+        {interfaceError && (
+          <div className="capture-error" role="alert">
+            <CircleAlert size={15} />
+            <span>{interfaceError}</span>
+          </div>
+        )}
+        {statusError && (
+          <div className="capture-error" role="alert">
+            <CircleAlert size={15} />
+            <span>{statusError}</span>
+          </div>
+        )}
+        {actionError && (
+          <div className="capture-error" role="alert">
+            <CircleAlert size={15} />
+            <span>{actionError}</span>
+          </div>
+        )}
+
+        <div className="capture-metrics">
+          <div>
+            <span>Packets captured</span>
+            <strong>{formatNumber(totalPackets)}</strong>
+          </div>
+          <div>
+            <span>Data captured</span>
+            <strong>{formatBytes(totalBytes)}</strong>
+          </div>
+          <div>
+            <span>Packets / second</span>
+            <strong>{formatNumber(capture?.packets_per_second)}</strong>
+          </div>
+          <div>
+            <span>Listening on</span>
+            <strong>{capture?.interface || 'Not started'}</strong>
+          </div>
+        </div>
+
+        <p className="capture-explainer">
+          <Info size={14} />
+          These charts describe packets seen by the selected adapter. The model results below come from the saved PCAP dataset.
+        </p>
+      </section>
+
+      <div className="live-chart-grid">
+        <section className="panel live-chart-panel">
+          <SectionHeader
+            eyebrow="LAST 60 SECONDS"
+            title="Packet rate"
+          />
+          <p className="chart-description">Packets received each second. A higher value means more traffic at that moment.</p>
+          {traffic.some((point) => point.packets > 0) ? (
+            <ResponsiveContainer width="100%" height={230}>
+              <AreaChart data={traffic} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="livePacketFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#06b6d4" stopOpacity=".35" />
+                    <stop offset="100%" stopColor="#06b6d4" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid stroke="#1e1b4b" strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="time" stroke="#64748b" tickLine={false} axisLine={false} fontSize={9} minTickGap={24} />
+                <YAxis stroke="#64748b" tickLine={false} axisLine={false} fontSize={9} allowDecimals={false} />
+                <Tooltip content={<ChartTooltip />} />
+                <Area type="monotone" dataKey="packets" name="Packets / second" stroke="#06b6d4" strokeWidth={2} fill="url(#livePacketFill)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="live-chart-empty">Start capture to see packet activity.</div>
+          )}
+        </section>
+
+        <section className="panel live-chart-panel">
+          <SectionHeader
+            eyebrow="CAPTURED TRAFFIC"
+            title="Protocol mix"
+          />
+          <p className="chart-description">Which network protocols appear in the latest captured packets.</p>
+          {protocols.length ? (
+            <ResponsiveContainer width="100%" height={230}>
+              <PieChart>
+                <Pie data={protocols} dataKey="value" nameKey="name" innerRadius={52} outerRadius={82} paddingAngle={3}>
+                  {protocols.map((item, index) => (
+                    <Cell key={item.name} fill={protocolColors[index % protocolColors.length]} />
+                  ))}
+                </Pie>
+                <Tooltip content={<ChartTooltip />} />
+                <Legend iconType="circle" wrapperStyle={{ fontSize: 10, color: '#94a3b8' }} />
+              </PieChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="live-chart-empty">Protocol counts appear after packets arrive.</div>
+          )}
+        </section>
+
+        <section className="panel live-chart-panel">
+          <SectionHeader
+            eyebrow="RECENT PACKETS"
+            title="Top source addresses"
+          />
+          <p className="chart-description">Most frequent source IPs among the latest 1,000 captured packets.</p>
+          {topSources.length ? (
+            <ResponsiveContainer width="100%" height={230}>
+              <BarChart data={topSources} layout="vertical" margin={{ top: 4, right: 12, left: 8, bottom: 0 }}>
+                <CartesianGrid stroke="#1e1b4b" strokeDasharray="3 3" horizontal={false} />
+                <XAxis type="number" stroke="#64748b" tickLine={false} axisLine={false} fontSize={9} allowDecimals={false} />
+                <YAxis type="category" dataKey="name" stroke="#64748b" tickLine={false} axisLine={false} fontSize={9} width={100} />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar dataKey="value" name="Packets" fill="#818cf8" radius={[0, 3, 3, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="live-chart-empty">Source counts appear after packets arrive.</div>
+          )}
+        </section>
+      </div>
+
+      <section className="panel flow-panel">
+        <SectionHeader
+          eyebrow="LIVE CAPTURE // HEADER METADATA ONLY"
+          title="Recently captured packets"
+          action={<span className="chart-live">{formatNumber(recentPackets.length)} shown</span>}
+        />
+        <LivePacketTable packets={recentPackets} />
+      </section>
+    </>
+  )
+}
+
+
+function LivePacketTable({ packets }) {
+  return (
+    <div className="table-scroll">
+      <table className="packet-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Source IP</th>
+            <th>Destination IP</th>
+            <th>Protocol</th>
+            <th>Source port</th>
+            <th>Destination port</th>
+            <th>Packet size</th>
+          </tr>
+        </thead>
+        <tbody>
+          {packets.map((packet, index) => (
+            <tr key={`${packet.timestamp}-${packet.src_ip}-${index}`}>
+              <td className="muted mono">{packet.timestamp?.replace('T', ' ').slice(0, 19)}</td>
+              <td className="mono">{packet.src_ip || '—'}</td>
+              <td className="mono">{packet.dst_ip || '—'}</td>
+              <td><span className="protocol-tag">{packet.protocol}</span></td>
+              <td className="mono">{packet.src_port || '—'}</td>
+              <td className="mono">{packet.dst_port || '—'}</td>
+              <td>{formatNumber(packet.packet_size)} B</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!packets.length && (
+        <div className="empty-state">No live packets yet. Start capture on a network interface to populate this table.</div>
+      )}
+    </div>
   )
 }
 

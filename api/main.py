@@ -1,7 +1,14 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 import pandas as pd
 from pathlib import Path
+
+from capture.live_capture import CaptureError, capture_manager, get_capture_interfaces
+
+
+class CaptureStartRequest(BaseModel):
+    interface: str
 
 
 # =========================================================
@@ -262,6 +269,41 @@ def health():
         "random_forest_results": CLASSIFIED_FILE.exists(),
         "isolation_forest_results": ANOMALY_FILE.exists(),
     }
+
+
+# =========================================================
+# LIVE PACKET CAPTURE
+# =========================================================
+
+@app.get("/capture/interfaces")
+def capture_interfaces():
+    try:
+        return {"interfaces": get_capture_interfaces()}
+    except CaptureError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/capture/status")
+def capture_status():
+    return capture_manager.status()
+
+
+@app.post("/capture/start")
+def start_capture(request: CaptureStartRequest):
+    try:
+        return capture_manager.start(request.interface)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except CaptureError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/capture/stop")
+def stop_capture():
+    try:
+        return capture_manager.stop()
+    except CaptureError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 # =========================================================
