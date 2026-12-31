@@ -93,7 +93,7 @@ function App() {
         dashboardStats,
         liveTraffic,
         liveAnomalies,
-        livePackets,
+        packetResult,
         analyticsData,
         healthData,
         attackTypesData,
@@ -110,7 +110,7 @@ function App() {
       setStats(dashboardStats)
       setTraffic(liveTraffic)
       setAnomalies(liveAnomalies)
-      setPackets(livePackets)
+      setPackets(packetResult.items)
       setAnalytics(analyticsData)
       setHealth(healthData)
       setAttackTypes(attackTypesData)
@@ -176,7 +176,7 @@ function App() {
               stats={stats}
               traffic={traffic}
               anomalies={anomalies}
-              packets={packets}
+              analytics={analytics}
             />
           )}
 
@@ -200,7 +200,6 @@ function App() {
             <Analytics
               analytics={analytics}
               stats={stats}
-              packets={packets}
               anomalies={anomalies}
               health={health}
               attackTypes={attackTypes}
@@ -208,7 +207,7 @@ function App() {
           )}
 
           {route === 'traffic' && (
-            <TrafficTable packets={packets} />
+            <TrafficTable protocols={analytics.protocolData} />
           )}
 
           {route === 'settings' && <SettingsPage />}
@@ -597,7 +596,7 @@ function Dashboard({
   stats,
   traffic,
   anomalies,
-  packets,
+  analytics,
 }) {
 
   const totalFlows = Number(stats.totalFlows ?? stats.totalPackets ?? 0)
@@ -719,7 +718,7 @@ function Dashboard({
           action={
             <span className="chart-live">
               <span className="live-dot" />
-              {packets.length} flows loaded
+              {formatNumber(totalFlows)} flows in dataset
             </span>
           }
         />
@@ -756,7 +755,7 @@ function Dashboard({
 
 
         <ProtocolDistribution
-          packets={packets}
+          data={analytics.protocolData}
         />
 
       </div>
@@ -773,7 +772,8 @@ function Dashboard({
         />
 
         <TopSources
-          packets={packets}
+          sources={analytics.topSources}
+          destinations={analytics.topDestinations}
         />
 
       </div>
@@ -901,23 +901,16 @@ function ThreatDistribution({
 // ============================================================
 
 function ProtocolDistribution({
-  packets = [],
+  data = [],
 }) {
 
-  const tcp = packets.filter(
-    (p) => String(p.protocol).toUpperCase() === 'TCP'
-  ).length
-
-  const udp = packets.filter(
-    (p) => String(p.protocol).toUpperCase() === 'UDP'
-  ).length
-
+  const tcp = data.find((item) => item.name === 'TCP')?.value || 0
+  const udp = data.find((item) => item.name === 'UDP')?.value || 0
   const other = Math.max(
-    packets.length - tcp - udp,
+    data.reduce((sum, item) => sum + Number(item.value || 0), 0) - tcp - udp,
     0
   )
-
-  const total = packets.length || 1
+  const total = tcp + udp + other || 1
 
   const tcpPercent = Math.round((tcp / total) * 100)
   const udpPercent = Math.round((udp / total) * 100)
@@ -926,7 +919,7 @@ function ProtocolDistribution({
     0
   )
 
-  const data = [
+  const pieData = [
     { name: 'TCP', value: tcp },
     { name: 'UDP', value: udp },
     { name: 'Other', value: other },
@@ -950,7 +943,7 @@ function ProtocolDistribution({
           <PieChart>
 
             <Pie
-              data={data}
+              data={pieData}
               innerRadius={47}
               outerRadius={69}
               paddingAngle={4}
@@ -1260,36 +1253,9 @@ function SecurityEvents({
 // ============================================================
 
 function TopSources({
-  packets = [],
+  sources = [],
+  destinations = [],
 }) {
-
-  const sourceMap = {}
-
-  const destinationMap = {}
-
-  packets.forEach((packet) => {
-
-    if (packet.src_ip) {
-      sourceMap[packet.src_ip] =
-        (sourceMap[packet.src_ip] || 0) + 1
-    }
-
-    if (packet.dst_ip) {
-      destinationMap[packet.dst_ip] =
-        (destinationMap[packet.dst_ip] || 0) + 1
-    }
-
-  })
-
-
-  const sources = Object.entries(sourceMap)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-
-  const destinations = Object.entries(destinationMap)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-
 
   return (
     <section className="panel top-sources">
@@ -1306,7 +1272,7 @@ function TopSources({
       <div className="ip-list">
 
         {sources.map(
-          ([ip, count], index) => (
+          ({ name: ip, value: count }, index) => (
 
             <div key={ip}>
 
@@ -1337,7 +1303,7 @@ function TopSources({
       <div className="ip-list">
 
         {destinations.map(
-          ([ip, count]) => (
+          ({ name: ip, value: count }) => (
 
             <div key={ip}>
 
@@ -1603,6 +1569,7 @@ function LiveCapturePanel() {
   }
 
   const running = capture?.running === true
+  const unavailable = capture?.available === false
   const traffic = capture?.traffic || []
   const protocols = capture?.protocols || []
   const topSources = capture?.top_sources || []
@@ -1619,7 +1586,7 @@ function LiveCapturePanel() {
           action={
             <span className={`capture-state ${running ? 'capture-running' : ''}`}>
               <span className={running ? 'live-dot' : 'legend-dot amber'} />
-              {running ? 'CAPTURING' : 'STOPPED'}
+              {unavailable ? 'UNAVAILABLE' : running ? 'CAPTURING' : 'STOPPED'}
             </span>
           }
         />
@@ -1628,6 +1595,12 @@ function LiveCapturePanel() {
           Choose this computer's network adapter. Only packet headers and sizes are kept; packet contents are not saved.
           Capture only networks you own or are authorized to monitor.
         </p>
+        {unavailable && (
+          <div className="capture-notice" role="status">
+            <Info size={15} />
+            <span>{capture.message || 'Live packet capture is unavailable in serverless hosting. Run the API locally to capture packets.'}</span>
+          </div>
+        )}
 
         <div className="live-capture-controls">
           <label htmlFor="capture-interface">Network interface</label>
@@ -1635,7 +1608,7 @@ function LiveCapturePanel() {
             id="capture-interface"
             value={selectedInterface}
             onChange={(event) => setSelectedInterface(event.target.value)}
-            disabled={running || busy || interfaces.length === 0}
+            disabled={unavailable || running || busy || interfaces.length === 0}
           >
             {interfaces.length === 0 && <option value="">No interfaces available</option>}
             {interfaces.map((item) => (
@@ -1648,7 +1621,7 @@ function LiveCapturePanel() {
           <button
             className="capture-button capture-start"
             onClick={() => runCaptureAction(() => startCapture(selectedInterface))}
-            disabled={running || busy || !selectedInterface}
+            disabled={unavailable || running || busy || !selectedInterface}
           >
             <Play size={14} />
             Start capture
@@ -1656,7 +1629,7 @@ function LiveCapturePanel() {
           <button
             className="capture-button capture-stop"
             onClick={() => runCaptureAction(stopCapture)}
-            disabled={!running || busy}
+            disabled={unavailable || !running || busy}
           >
             <Square size={13} />
             Stop
@@ -1731,7 +1704,7 @@ function LiveCapturePanel() {
               </AreaChart>
             </ResponsiveContainer>
           ) : (
-            <div className="live-chart-empty">Start capture to see packet activity.</div>
+            <div className="live-chart-empty">{unavailable ? 'Packet capture is unavailable in serverless hosting.' : 'Start capture to see packet activity.'}</div>
           )}
         </section>
 
@@ -1754,7 +1727,7 @@ function LiveCapturePanel() {
               </PieChart>
             </ResponsiveContainer>
           ) : (
-            <div className="live-chart-empty">Protocol counts appear after packets arrive.</div>
+            <div className="live-chart-empty">{unavailable ? 'Packet capture is unavailable in serverless hosting.' : 'Protocol counts appear after packets arrive.'}</div>
           )}
         </section>
 
@@ -2133,7 +2106,6 @@ function Anomalies({
 function Analytics({
   analytics,
   stats,
-  packets,
   anomalies,
   attackTypes,
 }) {
@@ -2254,7 +2226,7 @@ function Analytics({
 
 
         <ProtocolDistribution
-          packets={packets}
+          data={analytics.protocolData}
         />
 
 
@@ -2328,7 +2300,8 @@ function Analytics({
 
 
         <AnalyticsDistribution
-          packets={packets}
+          packetSizes={analytics.packetSizeData}
+          sources={analytics.topSources}
         />
 
         <section className="panel large-chart">
@@ -2359,62 +2332,9 @@ function Analytics({
 // ============================================================
 
 function AnalyticsDistribution({
-  packets = [],
+  packetSizes = [],
+  sources = [],
 }) {
-
-  const sizes = [
-    {
-      name: '0-256',
-      value: packets.filter(
-        (p) => Number(p.packet_size) <= 256
-      ).length,
-    },
-    {
-      name: '257-512',
-      value: packets.filter(
-        (p) =>
-          Number(p.packet_size) > 256 &&
-          Number(p.packet_size) <= 512
-      ).length,
-    },
-    {
-      name: '513-1024',
-      value: packets.filter(
-        (p) =>
-          Number(p.packet_size) > 512 &&
-          Number(p.packet_size) <= 1024
-      ).length,
-    },
-    {
-      name: '1025+',
-      value: packets.filter(
-        (p) =>
-          Number(p.packet_size) > 1024
-      ).length,
-    },
-  ]
-
-
-  const sourceMap = {}
-
-  packets.forEach((packet) => {
-
-    if (packet.src_ip) {
-      sourceMap[packet.src_ip] =
-        (sourceMap[packet.src_ip] || 0) + 1
-    }
-
-  })
-
-
-  const sources = Object.entries(sourceMap)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([name, value]) => ({
-      name,
-      value,
-    }))
-
 
   return (
     <>
@@ -2431,7 +2351,7 @@ function AnalyticsDistribution({
           height={185}
         >
 
-          <BarChart data={sizes}>
+          <BarChart data={packetSizes}>
 
             <CartesianGrid
               stroke="#1e1b4b"
@@ -2530,9 +2450,7 @@ function AnalyticsDistribution({
 // TRAFFIC TABLE
 // ============================================================
 
-function TrafficTable({
-  packets,
-}) {
+function TrafficTable({ protocols = [] }) {
 
   const [query, setQuery] = useState('')
   const [protocol, setProtocol] =
@@ -2544,43 +2462,42 @@ function TrafficTable({
   const [page, setPage] =
     useState(1)
 
-
-  const filtered = packets.filter(
-    (packet) => {
-
-      const source =
-        String(packet.src_ip || '')
-
-      const destination =
-        String(packet.dst_ip || '')
-
-      const protocolMatch =
-        protocol === 'All protocols' ||
-        packet.protocol === protocol
-
-      const statusMatch =
-        status === 'All statuses' ||
-        packet.status === status
-
-      return (
-        (source.includes(query) ||
-          destination.includes(query)) &&
-        protocolMatch &&
-        statusMatch
-      )
-    }
-  )
-
-
   const PAGE_SIZE = 25
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const [pageData, setPageData] = useState({ items: [], total: 0 })
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
 
+  useEffect(() => {
+    let active = true
+    const timer = setTimeout(async () => {
+      setLoading(true)
+      try {
+        const result = await getPackets({
+          limit: PAGE_SIZE,
+          offset: (page - 1) * PAGE_SIZE,
+          query,
+          protocol: protocol === 'All protocols' ? '' : protocol,
+          status: status === 'All statuses' ? '' : status,
+        })
+        if (active) {
+          setPageData(result)
+          setLoadError('')
+        }
+      } catch (error) {
+        if (active) setLoadError(error.message)
+      } finally {
+        if (active) setLoading(false)
+      }
+    }, query ? 250 : 0)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [page, query, protocol, status])
+
+  const totalPages = Math.max(1, Math.ceil(pageData.total / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
-
-  const visiblePackets = filtered.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE
-  )
 
   return (
     <>
@@ -2663,8 +2580,9 @@ function TrafficTable({
               All protocols
             </option>
 
-            <option>TCP</option>
-            <option>UDP</option>
+            {protocols.map(({ name }) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
           </select>
 
 
@@ -2680,7 +2598,6 @@ function TrafficTable({
             </option>
 
             <option>Normal</option>
-            <option>Warning</option>
             <option>Anomaly</option>
           </select>
 
@@ -2692,21 +2609,25 @@ function TrafficTable({
         </div>
 
 
-        <PacketTable
-          packets={visiblePackets}
-        />
+        {loadError && (
+          <div className="capture-error" role="alert">{loadError}</div>
+        )}
+
+        <PacketTable packets={pageData.items} />
 
 
         <div className="pagination">
 
           <span>
-            Showing {filtered.length} loaded flows
+            {loading
+              ? 'Loading flows...'
+              : `Showing ${pageData.total ? (safePage - 1) * PAGE_SIZE + 1 : 0}-${Math.min(safePage * PAGE_SIZE, pageData.total)} of ${formatNumber(pageData.total)} flows`}
           </span>
 
           <div>
 
             <button
-              disabled={safePage === 1}
+              disabled={loading || safePage === 1}
               onClick={() =>
                 setPage(Math.max(1, safePage - 1))
               }
@@ -2719,7 +2640,7 @@ function TrafficTable({
             </b>
 
             <button
-              disabled={safePage >= totalPages}
+              disabled={loading || safePage >= totalPages}
               onClick={() =>
                 setPage(Math.min(totalPages, safePage + 1))
               }

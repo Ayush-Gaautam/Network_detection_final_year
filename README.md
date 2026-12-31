@@ -515,10 +515,10 @@ The project is best built in phases, starting from a simple dataset-based anomal
 
 ## 24. Quick Start
 
-Install the Python dependencies and start the API from the repository root:
+Install the local development dependencies and start the API from the repository root:
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 python -m uvicorn api.main:app --reload
 ```
 
@@ -534,7 +534,15 @@ Open the dashboard URL printed by Vite (usually `http://localhost:5173`). The AP
 
 To capture live packets, open **Live Monitoring**, select a local network interface, and click **Start capture**. Capture is opt-in and stores packet metadata only. On Windows, Npcap and an Administrator terminal may be required. Only capture networks you own or are authorized to monitor. Live capture charts visualize observed traffic; the model classifications shown elsewhere are from the saved PCAP dataset.
 
-## 25. Contribution Note
+## 25. Deploy to Vercel
+
+Import this repository into Vercel with the repository root as the project root. The FastAPI entrypoint and frontend build are configured in `pyproject.toml`; Vercel builds the dashboard and serves it alongside the API. Only the result CSV files needed by API routes are included in the function bundle.
+
+The deployed dashboard uses same-origin API requests. Live packet capture is disabled on Vercel because a serverless function cannot capture traffic from a visitor's device. To use packet capture, run the API locally with the development dependencies and open the local dashboard.
+
+For local dependency installs, `requirements.txt` contains only the API runtime dependencies; `requirements-dev.txt` adds the capture, model-training, and notebook packages.
+
+## 26. Contribution Note
 
 This project is intended as a student hackathon solution and can be expanded further with advanced detection logic, deployment features, and deeper security analytics.
 

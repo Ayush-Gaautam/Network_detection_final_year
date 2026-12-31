@@ -1,10 +1,11 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-import pandas as pd
+import os
 from pathlib import Path
 
-from capture.live_capture import CaptureError, capture_manager, get_capture_interfaces
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+import pandas as pd
 
 
 class CaptureStartRequest(BaseModel):
@@ -45,6 +46,12 @@ app.add_middleware(
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 DATA_DIR = BASE_DIR / "data" / "raw"
+FRONTEND_DIR = BASE_DIR / "dashboard" / "dist"
+VERCEL_DEPLOYMENT = os.environ.get("VERCEL") == "1"
+CAPTURE_UNAVAILABLE_MESSAGE = (
+    "Live packet capture is available only when the API runs on the monitored "
+    "machine; Vercel functions cannot capture the visitor's local network."
+)
 
 CLASSIFIED_FILE = DATA_DIR / "pcap_classified.csv"
 ANOMALY_FILE = DATA_DIR / "pcap_anomaly_results.csv"
@@ -238,18 +245,18 @@ def get_bytes(row):
 # HOME
 # =========================================================
 
-@app.get("/")
-def home():
-
-    return {
-        "message": "Network Detection API",
-        "status": "running",
-        "backend": "FastAPI",
-        "models": [
-            "Random Forest",
-            "Isolation Forest"
-        ]
-    }
+if not FRONTEND_DIR.is_dir():
+    @app.get("/")
+    def home():
+        return {
+            "message": "Network Detection API",
+            "status": "running",
+            "backend": "FastAPI",
+            "models": [
+                "Random Forest",
+                "Isolation Forest"
+            ]
+        }
 
 
 # =========================================================
@@ -277,19 +284,55 @@ def health():
 
 @app.get("/capture/interfaces")
 def capture_interfaces():
+    if VERCEL_DEPLOYMENT:
+        return {
+            "available": False,
+            "message": CAPTURE_UNAVAILABLE_MESSAGE,
+            "interfaces": [],
+        }
+
+    from capture.live_capture import CaptureError, get_capture_interfaces
+
     try:
-        return {"interfaces": get_capture_interfaces()}
+        return {
+            "available": True,
+            "interfaces": get_capture_interfaces(),
+        }
     except CaptureError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 @app.get("/capture/status")
 def capture_status():
-    return capture_manager.status()
+    if VERCEL_DEPLOYMENT:
+        return {
+            "running": False,
+            "available": False,
+            "message": CAPTURE_UNAVAILABLE_MESSAGE,
+            "interface": None,
+            "packets_seen": 0,
+            "bytes_seen": 0,
+            "packets_per_second": 0,
+            "traffic": [],
+            "protocols": [],
+            "top_sources": [],
+            "packets": [],
+        }
+
+    from capture.live_capture import capture_manager
+
+    status = capture_manager.status()
+    status["available"] = True
+    return status
 
 
 @app.post("/capture/start")
 def start_capture(request: CaptureStartRequest):
+    if VERCEL_DEPLOYMENT:
+        raise HTTPException(status_code=503, detail=CAPTURE_UNAVAILABLE_MESSAGE)
+
+    from capture.live_capture import CaptureError, capture_manager
+
     try:
         return capture_manager.start(request.interface)
     except ValueError as error:
@@ -300,6 +343,11 @@ def start_capture(request: CaptureStartRequest):
 
 @app.post("/capture/stop")
 def stop_capture():
+    if VERCEL_DEPLOYMENT:
+        raise HTTPException(status_code=503, detail=CAPTURE_UNAVAILABLE_MESSAGE)
+
+    from capture.live_capture import CaptureError, capture_manager
+
     try:
         return capture_manager.stop()
     except CaptureError as error:
@@ -616,10 +664,55 @@ def get_anomalies():
 # =========================================================
 
 @app.get("/packets")
-def get_packets():
+def get_packets(
+    limit: int = Query(1000, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    query: str = Query("", max_length=120),
+    protocol: str = Query("", max_length=16),
+    status: str = Query("", max_length=16),
+):
 
     df = load_classified_data()
 
+    if query:
+        source_matches = df["src_ip"].astype(str).str.contains(
+            query,
+            case=False,
+            regex=False,
+            na=False,
+        )
+        destination_matches = df["dst_ip"].astype(str).str.contains(
+            query,
+            case=False,
+            regex=False,
+            na=False,
+        )
+        df = df[source_matches | destination_matches]
+
+    if protocol:
+        df = df[
+            df["proto"].astype(str).str.upper().eq(protocol.upper())
+        ]
+
+    if status:
+        attack_mask = (
+            df["prediction_label"]
+            .astype(str)
+            .str.lower()
+            .eq("attack")
+        )
+        if status.lower() == "anomaly":
+            df = df[attack_mask]
+        elif status.lower() == "normal":
+            df = df[~attack_mask]
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Status must be Normal or Anomaly.",
+            )
+
+    total = len(df)
+    page_df = df.iloc[offset:offset + limit]
     results = []
 
 
@@ -627,10 +720,7 @@ def get_packets():
     # Return network flows
     # -----------------------------------------------------
 
-    for index, (_, row) in enumerate(
-        df.iterrows(),
-        start=1
-    ):
+    for index, (_, row) in enumerate(page_df.iterrows(), start=offset + 1):
 
         probability = safe_float(
             row.get(
@@ -711,7 +801,12 @@ def get_packets():
         })
 
 
-    return results
+    return {
+        "items": results,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 # =========================================================
@@ -930,6 +1025,40 @@ def get_analytics():
 
             })
 
+    def top_addresses(column):
+        if column not in df.columns:
+            return []
+
+        counts = df[column].astype(str).value_counts().head(4)
+        return [
+            {"name": address, "value": int(count)}
+            for address, count in counts.items()
+            if address
+        ]
+
+    source_bytes = pd.to_numeric(
+        df.get("sbytes", pd.Series(0, index=df.index)),
+        errors="coerce",
+    ).fillna(0)
+    destination_bytes = pd.to_numeric(
+        df.get("dbytes", pd.Series(0, index=df.index)),
+        errors="coerce",
+    ).fillna(0)
+    packet_sizes = source_bytes + destination_bytes
+
+    packet_size_data = [
+        {"name": "0-256", "value": int(packet_sizes.le(256).sum())},
+        {
+            "name": "257-512",
+            "value": int((packet_sizes.gt(256) & packet_sizes.le(512)).sum()),
+        },
+        {
+            "name": "513-1024",
+            "value": int((packet_sizes.gt(512) & packet_sizes.le(1024)).sum()),
+        },
+        {"name": "1025+", "value": int(packet_sizes.gt(1024).sum())},
+    ]
+
 
     # -----------------------------------------------------
     # SEVERITY DATA
@@ -1049,7 +1178,13 @@ def get_analytics():
 
         "protocolData": protocol_data,
 
-        "severityData": severity_list
+        "severityData": severity_list,
+
+        "topSources": top_addresses("src_ip"),
+
+        "topDestinations": top_addresses("dst_ip"),
+
+        "packetSizeData": packet_size_data,
 
     }
 
@@ -1062,3 +1197,11 @@ def get_analytics():
 def network_stats():
 
     return get_stats()
+
+
+if FRONTEND_DIR.is_dir():
+    app.mount(
+        "/",
+        StaticFiles(directory=str(FRONTEND_DIR), html=True),
+        name="dashboard",
+    )

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/main.py": {
+      "includeFiles": "data/raw/{pcap_classified.csv,pcap_anomaly_results.csv,final_detection_results.csv,attack_type_results.csv}",
+      "excludeFiles": "data/raw/{UNSW_NB15_training-set.csv,UNSW_NB15_testing-set.csv,pcap_flows.csv,ddos_candidates.csv}"
+    }
+  }
+}

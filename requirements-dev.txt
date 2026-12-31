@@ -1,0 +1,10 @@
+-r requirements.txt
+numpy
+scikit-learn
+uvicorn
+joblib
+scapy
+streamlit
+plotly
+matplotlib
+jupyter

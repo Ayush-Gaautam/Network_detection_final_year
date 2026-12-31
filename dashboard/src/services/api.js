@@ -1,5 +1,6 @@
 const API_URL =
-  import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')
 
 
 const request = async (endpoint, options) => {
@@ -52,8 +53,22 @@ export const getAnomalies = () => {
    NETWORK FLOWS
 ================================ */
 
-export const getPackets = () => {
-  return request('/packets')
+export const getPackets = ({
+  limit = 1000,
+  offset = 0,
+  query = '',
+  protocol = '',
+  status = '',
+} = {}) => {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+    query,
+    protocol,
+    status,
+  })
+
+  return request(`/packets?${params}`)
 }
 
 
