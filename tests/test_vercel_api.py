@@ -1,4 +1,6 @@
 import unittest
+import re
+from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
@@ -8,6 +10,22 @@ from api import main
 
 
 class VercelAPITests(unittest.TestCase):
+    def test_vercel_project_declares_api_runtime_dependencies(self):
+        project_file = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        project_config = project_file.read_text(encoding="utf-8")
+        project_section = re.search(
+            r"(?ms)^\[project\]\s*(.*?)(?=^\[|\Z)",
+            project_config,
+        )
+
+        self.assertIsNotNone(project_section)
+        self.assertTrue(
+            all(
+                f'"{dependency}"' in project_section.group(1)
+                for dependency in ("fastapi", "pandas")
+            )
+        )
+
     def setUp(self):
         self.flows = pd.DataFrame(
             {

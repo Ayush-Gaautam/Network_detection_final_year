@@ -2,6 +2,10 @@
 name = "netguard-ai"
 version = "1.0.0"
 requires-python = ">=3.10"
+dependencies = [
+    "fastapi",
+    "pandas",
+]
 
 [tool.vercel]
 entrypoint = "api.main:app"

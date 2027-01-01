@@ -540,7 +540,7 @@ Import this repository into Vercel with the repository root as the project root.
 
 The deployed dashboard uses same-origin API requests. Live packet capture is disabled on Vercel because a serverless function cannot capture traffic from a visitor's device. To use packet capture, run the API locally with the development dependencies and open the local dashboard.
 
-For local dependency installs, `requirements.txt` contains only the API runtime dependencies; `requirements-dev.txt` adds the capture, model-training, and notebook packages.
+The API runtime dependencies are declared in both `pyproject.toml` (used by Vercel) and `requirements.txt` (for local installs). `requirements-dev.txt` adds the capture, model-training, and notebook packages.
 
 ## 26. Contribution Note
 
